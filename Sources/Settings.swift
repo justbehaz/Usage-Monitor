@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @AppStorage("hiddenMetrics") private var hidden = ""
     @AppStorage("menuBarStyle") private var style = MenuBarStyle.percent
+    @AppStorage("menuBarBattery") private var showsBattery = true
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginProblem: String?
 
@@ -22,6 +23,7 @@ struct SettingsView: View {
                 Picker("RAM left", selection: $style) {
                     ForEach(MenuBarStyle.allCases) { Text($0.rawValue).tag($0) }
                 }
+                Toggle("Battery time left", isOn: $showsBattery)
             }
             Section {
                 Toggle("Open when I log in", isOn: Binding(get: { opensAtLogin }, set: setLogin))

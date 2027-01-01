@@ -11,6 +11,7 @@ The app isn't notarised by Apple, so macOS blocks it the first time you open it.
 ## What it shows
 
 - The percentage of RAM left, in the menu bar and the window: green, then orange below 25%, then red below 10%.
+- The battery time left, next to it in the menu bar.
 - RAM, CPU, energy and network use for each app, with an app's helper processes counted under it.
 - AI models held in memory by apps such as LM Studio, which Activity Monitor leaves out of the app's own figure.
 - In the Energy view, roughly how long the battery will last, how much energy is left, what the whole Mac is drawing, how warm the processor and battery are, screen brightness, keyboard light and network traffic.

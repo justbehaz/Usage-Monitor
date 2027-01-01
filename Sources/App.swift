@@ -39,7 +39,7 @@ struct UsageMonitorApp: App {
         MenuBarExtra {
             MenuBarPanel(monitor: monitor)
         } label: {
-            MenuBarLabel(system: monitor.system)
+            MenuBarLabel(system: monitor.system, power: monitor.power)
         }
         .menuBarExtraStyle(.window)
         Settings { SettingsView() }
@@ -59,7 +59,9 @@ extension SystemMemory {
 /// The menu bar strips colour from text, so the coloured figure is drawn as a picture.
 struct MenuBarLabel: View {
     let system: SystemMemory
+    let power: PowerStatus
     @AppStorage("menuBarStyle") private var style = MenuBarStyle.percent
+    @AppStorage("menuBarBattery") private var showsBattery = true
 
     private var text: String? {
         switch style {
@@ -69,25 +71,52 @@ struct MenuBarLabel: View {
         }
     }
 
+    /// Time to empty, or to full while charging, as hours:minutes. Nothing to show when just plugged in.
+    private var batteryText: String? {
+        guard showsBattery, let charge = power.charge, !power.pluggedIn || power.charging else { return nil }
+        guard let minutes = power.minutesLeft else { return "\(charge)%" }
+        return String(format: "%d:%02d", minutes / 60, minutes % 60)
+    }
+
     var body: some View {
-        Image(nsImage: picture).accessibilityLabel("\(system.percentLeft)% of RAM left")
+        Image(nsImage: picture).accessibilityLabel(
+            "\(system.percentLeft)% of RAM left" + (batteryText.map { ", \(power.timeTitle) \($0)" } ?? ""))
     }
 
     private var picture: NSImage {
-        let color = system.color
-        let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular).applying(.init(paletteColors: [color]))
-        let symbol = NSImage(systemSymbolName: "memorychip", accessibilityDescription: nil)?.withSymbolConfiguration(configuration) ?? NSImage()
-        let label = NSAttributedString(string: text ?? "", attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold), .foregroundColor: color])
-        let gap: CGFloat = text == nil ? 0 : 4
-        let size = NSSize(width: ceil(symbol.size.width + gap + label.size().width), height: 18)
-        let image = NSImage(size: size, flipped: false) { _ in
-            symbol.draw(in: NSRect(x: 0, y: (size.height - symbol.size.height) / 2, width: symbol.size.width, height: symbol.size.height))
-            label.draw(at: NSPoint(x: symbol.size.width + gap, y: (size.height - label.size().height) / 2))
+        var parts = [part("memorychip", text, system.color)]
+        if let batteryText {
+            let low = !power.charging && (power.charge ?? 100) <= 20
+            parts.append(part(power.charging ? "battery.100percent.bolt" : "battery.75percent", batteryText,
+                              low ? .systemRed : .labelColor))
+        }
+        let spacing: CGFloat = 9
+        let width = parts.map(\.size.width).reduce(0, +) + spacing * CGFloat(parts.count - 1)
+        let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { _ in
+            var x: CGFloat = 0
+            for part in parts {
+                part.draw(in: NSRect(x: x, y: 0, width: part.size.width, height: part.size.height))
+                x += part.size.width + spacing
+            }
             return true
         }
         image.isTemplate = false
         return image
+    }
+
+    /// A symbol with its figure beside it.
+    private func part(_ name: String, _ text: String?, _ color: NSColor) -> NSImage {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular).applying(.init(paletteColors: [color]))
+        let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration) ?? NSImage()
+        let label = NSAttributedString(string: text ?? "", attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold), .foregroundColor: color])
+        let gap: CGFloat = text == nil ? 0 : 4
+        let size = NSSize(width: ceil(symbol.size.width + gap + label.size().width), height: 18)
+        return NSImage(size: size, flipped: false) { _ in
+            symbol.draw(in: NSRect(x: 0, y: (size.height - symbol.size.height) / 2, width: symbol.size.width, height: symbol.size.height))
+            label.draw(at: NSPoint(x: symbol.size.width + gap, y: (size.height - label.size().height) / 2))
+            return true
+        }
     }
 }
 
