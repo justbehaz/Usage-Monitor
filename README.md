@@ -1,10 +1,10 @@
-# RAM Manager
+# Usage Monitor
 
 A small Mac app that shows how much memory you have left, and which apps are using your memory, processor, energy and network.
 
 ## Download
 
-**[Download RAM-Manager.dmg](../../releases/latest/download/RAM-Manager.dmg)**, open it and drag RAM Manager into Applications. It needs macOS 14 or later.
+**[Download Usage-Monitor.dmg](../../releases/latest/download/Usage-Monitor.dmg)**, open it and drag Usage Monitor into Applications. It needs macOS 14 or later.
 
 The app isn't notarised by Apple, so macOS blocks it the first time you open it. To allow it, try to open it once, then go to System Settings > Privacy & Security, scroll down and click **Open Anyway**.
 

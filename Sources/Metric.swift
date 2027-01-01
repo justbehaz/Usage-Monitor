@@ -43,7 +43,7 @@ enum Metric: String, CaseIterable, Identifiable {
             return usage.gpu >= 0.01 ? String(format: "Also using %.0f%% of the graphics chip", min(usage.gpu, 1) * 100) : nil
         case .network:
             guard usage.totalIn + usage.totalOut > 0 else { return nil }
-            return "\(formatBytes(usage.totalIn)) down, \(formatBytes(usage.totalOut)) up since RAM Manager opened"
+            return "\(formatBytes(usage.totalIn)) down, \(formatBytes(usage.totalOut)) up since Usage Monitor opened"
         }
     }
 

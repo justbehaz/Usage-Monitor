@@ -27,11 +27,11 @@ import SwiftUI
     }
 }
 
-struct RAMManagerApp: App {
+struct UsageMonitorApp: App {
     @StateObject private var monitor = Monitor()
 
     var body: some Scene {
-        Window("RAM Manager", id: "main") { ContentView(monitor: monitor) }
+        Window("Usage Monitor", id: "main") { ContentView(monitor: monitor) }
             .defaultSize(width: 440, height: 600)
         MenuBarExtra {
             MenuBarPanel(monitor: monitor)

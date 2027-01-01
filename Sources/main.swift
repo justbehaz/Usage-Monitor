@@ -17,5 +17,5 @@ if CommandLine.arguments.contains("--print") {
         }
     }
 } else {
-    RAMManagerApp.main()
+    UsageMonitorApp.main()
 }

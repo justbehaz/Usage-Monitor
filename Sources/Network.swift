@@ -65,7 +65,7 @@ final class NetworkMonitor: @unchecked Sendable {
         let earlier = counters
         counters = latest
         readAt = now
-        // The first reading is traffic from before RAM Manager opened.
+        // The first reading is traffic from before Usage Monitor opened.
         guard let earlier, seconds > 0 else { return }
         lock.withLock {
             var updated: [pid_t: Flow] = [:]

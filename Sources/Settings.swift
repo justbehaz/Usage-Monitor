@@ -44,7 +44,7 @@ struct SettingsView: View {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             loginProblem = nil
         } catch {
-            loginProblem = "macOS didn't allow this. Move RAM Manager to Applications and try again."
+            loginProblem = "macOS didn't allow this. Move Usage Monitor to Applications and try again."
         }
         opensAtLogin = SMAppService.mainApp.status == .enabled
     }

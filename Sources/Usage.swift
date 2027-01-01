@@ -42,7 +42,7 @@ struct Usage {
     var gpu: Double = 0          // share of the graphics chip's time
     var netIn: Double = 0        // bytes a second
     var netOut: Double = 0
-    var totalIn: UInt64 = 0      // bytes since RAM Manager opened
+    var totalIn: UInt64 = 0      // bytes since Usage Monitor opened
     var totalOut: UInt64 = 0
     var memory: UInt64 { footprint + model }
     var network: Double { netIn + netOut }
