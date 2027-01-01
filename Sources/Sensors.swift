@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import IOKit
 import IOKit.ps
 
 /// Battery charge, the time left, and how warm the Mac is.
@@ -10,6 +12,10 @@ struct PowerStatus {
     var chipTemperature: Double?     // °C
     var batteryTemperature: Double?  // °C
     var thermalState = ProcessInfo.ThermalState.nominal
+    var wattHoursLeft: Double?
+    var totalWatts: Double?          // what the whole Mac is drawing; only known on battery
+    var screenBrightness: Double?    // 0 to 1, built-in screen
+    var keyboardLight: Double?       // 0 to 1
 
     /// The figure shown under "Battery left" or "Until full".
     var timeText: String {
@@ -42,6 +48,12 @@ struct Sensors {
     private typealias Event = @convention(c) (AnyObject, Int64, Int32, Int64) -> Unmanaged<AnyObject>?
     private typealias Value = @convention(c) (AnyObject, Int32) -> Double
 
+    private typealias ScreenBrightness = @convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32
+    private typealias KeyboardBrightness = @convention(c) (AnyObject, Selector, UInt64) -> Float
+
+    private var screenFunction: ScreenBrightness?
+    private var keyboardClient: NSObject?
+    private var keyboardID: UInt64?
     private var client: AnyObject?
     private var chipSensors: [AnyObject] = []
     private var batterySensors: [AnyObject] = []
@@ -55,6 +67,7 @@ struct Sensors {
         }
         copyEvent = find("IOHIDServiceClientCopyEvent", as: Event.self)
         value = find("IOHIDEventGetFloatValue", as: Value.self)
+        findBrightness()
         guard let create = find("IOHIDEventSystemClientCreate", as: Create.self),
               let match = find("IOHIDEventSystemClientSetMatching", as: Match.self),
               let services = find("IOHIDEventSystemClientCopyServices", as: Services.self),
@@ -66,6 +79,57 @@ struct Sensors {
             let name = property(service, "Product" as CFString)?.takeRetainedValue() as? String ?? ""
             if name.hasPrefix("PMU tdie") { chipSensors.append(service) }
             if name == "gas gauge battery" { batterySensors.append(service) }
+        }
+    }
+
+    // Screen and keyboard light levels have no public way to be read either.
+    private mutating func findBrightness() {
+        let display = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW)
+        screenFunction = dlsym(display, "DisplayServicesGetBrightness").map { unsafeBitCast($0, to: ScreenBrightness.self) }
+
+        _ = dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_NOW)
+        guard let type = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type else { return }
+        let client = type.init()
+        let list = NSSelectorFromString("copyKeyboardBacklightIDs")
+        guard client.responds(to: list), client.responds(to: NSSelectorFromString("brightnessForKeyboard:")),
+              let ids = client.perform(list)?.takeRetainedValue() as? [NSNumber], let first = ids.first else { return }
+        keyboardClient = client
+        keyboardID = first.uint64Value
+    }
+
+    private func screenLevel() -> Double? {
+        guard let screenFunction else { return nil }
+        var screens = [CGDirectDisplayID](repeating: 0, count: 8)
+        var count: UInt32 = 0
+        CGGetOnlineDisplayList(8, &screens, &count)
+        guard let builtIn = screens.prefix(Int(count)).first(where: { CGDisplayIsBuiltin($0) != 0 }) else { return nil }
+        var level: Float = 0
+        return screenFunction(builtIn, &level) == 0 ? Double(level) : nil
+    }
+
+    private func keyboardLevel() -> Double? {
+        guard let keyboardClient, let keyboardID else { return nil }
+        let selector = NSSelectorFromString("brightnessForKeyboard:")
+        let function = unsafeBitCast(keyboardClient.method(for: selector), to: KeyboardBrightness.self)
+        return Double(function(keyboardClient, selector, keyboardID))
+    }
+
+    /// Voltage, current and charge as the battery itself reports them.
+    private func readBattery(into status: inout PowerStatus) {
+        let battery = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard battery != 0 else { return }
+        defer { IOObjectRelease(battery) }
+        func number(_ key: String) -> Int64? {
+            (IORegistryEntryCreateCFProperty(battery, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.int64Value
+        }
+        guard let millivolts = number("Voltage") else { return }
+        let data = IORegistryEntryCreateCFProperty(battery, "BatteryData" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any]
+        if let milliampHours = (data?["AppleRawCurrentCapacity"] as? NSNumber)?.int64Value ?? number("AppleRawCurrentCapacity") {
+            status.wattHoursLeft = Double(milliampHours) * Double(millivolts) / 1e6
+        }
+        // Current is negative while the battery is being drained.
+        if let milliamps = number("Amperage"), milliamps < 0 {
+            status.totalWatts = Double(-milliamps) * Double(millivolts) / 1e6
         }
     }
 
@@ -84,6 +148,9 @@ struct Sensors {
         status.chipTemperature = average(chipSensors)
         status.batteryTemperature = average(batterySensors)
         status.thermalState = ProcessInfo.processInfo.thermalState
+        status.screenBrightness = screenLevel()
+        status.keyboardLight = keyboardLevel()
+        readBattery(into: &status)
 
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as [CFTypeRef]? else { return status }

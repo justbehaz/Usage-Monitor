@@ -11,7 +11,7 @@ if CommandLine.arguments.contains("--print") {
     let system = SystemMemory.read()
     print("used \(formatBytes(system.used)), available \(formatBytes(system.available)), swap \(formatBytes(system.swap)), cpu \(Int(load.read() * 100))%")
     let power = Sensors().read()
-    print("\(power.timeTitle): \(power.timeText), charge \(power.charge ?? -1)%, chip \(power.chipTemperature ?? -1), battery \(power.batteryTemperature ?? -1), \(power.heat)")
+    print("\(power.timeTitle): \(power.timeText), charge \(power.charge ?? -1)%, chip \(power.chipTemperature ?? -1), battery \(power.batteryTemperature ?? -1), \(power.heat), \(power.wattHoursLeft ?? -1) Wh, total \(power.totalWatts ?? -1) W, screen \(power.screenBrightness ?? -1), keys \(power.keyboardLight ?? -1)")
     for metric in Metric.allCases {
         print("\n\(metric.rawValue)")
         for app in metric.sort(apps).prefix(6) {

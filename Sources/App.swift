@@ -35,7 +35,7 @@ struct UsageMonitorApp: App {
 
     var body: some Scene {
         Window("Usage Monitor", id: "main") { ContentView(monitor: monitor) }
-            .defaultSize(width: 440, height: 600)
+            .defaultSize(width: 440, height: 720)
         MenuBarExtra {
             MenuBarPanel(monitor: monitor)
         } label: {
@@ -104,7 +104,7 @@ struct MenuBarPanel: View {
             MetricPicker(chosen: $chosen, metric: metric, hidden: hidden)
             SummaryView(monitor: monitor, metric: metric)
             Divider()
-            ForEach(metric.sort(monitor.apps).filter { !$0.isBackground }.prefix(6)) { AppRow(app: $0, metric: metric) }
+            ForEach(metric.sort(monitor.apps).filter { !$0.isBackground }.prefix(metric == .energy ? 3 : 6)) { AppRow(app: $0, metric: metric) }
             Divider()
             HStack {
                 Button("Show All Apps") {
@@ -138,6 +138,7 @@ struct ContentView: View {
                 SummaryView(monitor: monitor, metric: metric)
             }
             .padding(16)
+            .fixedSize(horizontal: false, vertical: true)
             Divider()
             List(metric.sort(monitor.apps), selection: $selection) { AppRow(app: $0, metric: metric) }
                 .overlay { if monitor.apps.isEmpty { ProgressView() } }
@@ -151,7 +152,7 @@ struct ContentView: View {
             }
             .padding(12)
         }
-        .frame(minWidth: 400, minHeight: 400)
+        .frame(minWidth: 400, minHeight: 560)
         .confirmationDialog("Quit \(selected?.name ?? "this app")?", isPresented: $confirmingQuit, presenting: selected) { app in
             Button("Quit \(app.name)") {
                 if let pid = app.pid { NSRunningApplication(processIdentifier: pid)?.terminate() }
@@ -231,10 +232,26 @@ struct SummaryView: View {
             VStack(alignment: .leading, spacing: 10) {
                 figures(power.timeTitle, power.timeText, "Processor temperature", degrees(power.chipTemperature))
                 Text([power.charge.map { "\($0)% charged" },
-                      power.batteryTemperature.map { "Battery \(degrees($0))" },
-                      String(format: "Processor power %.1f W", all.watts)].compactMap { $0 }.joined(separator: " · "))
+                      power.wattHoursLeft.map { String(format: "%.0f Wh of energy left", $0) },
+                      power.batteryTemperature.map { "Battery \(degrees($0))" }].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
                 Text(power.heat).font(.caption).foregroundStyle(.secondary)
+                Divider()
+                Grid(alignment: .leading, verticalSpacing: 4) {
+                    if let total = power.totalWatts {
+                        reading("bolt", "Whole Mac", String(format: "%.1f W", total))
+                    }
+                    reading("cpu", "Processor, \(String(format: "%.0f%%", monitor.load * 100)) busy",
+                            String(format: "%.1f W from apps", all.watts))
+                    if let total = power.totalWatts {
+                        reading("square.stack.3d.up", "Screen, graphics and the rest",
+                                String(format: "about %.1f W", max(total - all.watts, 0)))
+                    }
+                    reading("sun.max", "Screen brightness", percent(power.screenBrightness))
+                    reading("keyboard", "Keyboard light", percent(power.keyboardLight))
+                    reading("network", "Network", "↓ \(formatRate(all.netIn))  ↑ \(formatRate(all.netOut))")
+                }
+                .font(.callout)
             }
         case .network:
             figures("Downloading", formatRate(all.netIn), "Uploading", formatRate(all.netOut))
@@ -243,6 +260,20 @@ struct SummaryView: View {
 
     private func degrees(_ celsius: Double?) -> String {
         celsius.map { String(format: "%.0f °C", $0) } ?? "Not reported"
+    }
+
+    private func percent(_ level: Double?) -> String {
+        level.map { String(format: "%.0f%%", $0 * 100) } ?? "Not reported"
+    }
+
+    private func reading(_ symbol: String, _ title: String, _ value: String) -> some View {
+        GridRow {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 18)
+            Text(title)
+            Text(value).monospacedDigit().foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func bar(_ fraction: Double, _ color: Color) -> some View {
