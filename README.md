@@ -15,7 +15,7 @@ The app isn't notarised by Apple, so macOS blocks it the first time you open it.
 - RAM, CPU, energy and network use for each app, with an app's helper processes counted under it.
 - AI models held in memory by apps such as LM Studio, which Activity Monitor leaves out of the app's own figure.
 - In the Energy view, roughly how long the battery will last, how much energy is left, what the whole Mac is drawing, how warm the processor and battery are, screen brightness, keyboard light and network traffic.
-- A button to quit an app.
+- Buttons to quit or force quit an app. Force quit stops the app and its helper processes at once. macOS asks for your administrator password only if part of it can't be stopped without one.
 
 In Settings you can choose which of the four views to show, what the menu bar displays, and whether the app opens when you log in.
 

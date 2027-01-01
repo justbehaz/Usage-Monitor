@@ -22,7 +22,7 @@ import SwiftUI
 
     private var hasCompared = false
 
-    private func refresh() async {
+    func refresh() async {
         apps = await scanner.scan(running: NSWorkspace.shared.runningApplications)
         system = SystemMemory.read()
         load = processor.read()
@@ -157,8 +157,26 @@ struct ContentView: View {
     private var metric: Metric { Metric.visible(hidden: hidden, chosen: chosen) }
     @State private var selection: String?
     @State private var confirmingQuit = false
+    @State private var forcing: AppUsage?     // waiting for the user to confirm
+    @State private var problem: String?
 
     private var selected: AppUsage? { monitor.apps.first { $0.id == selection } }
+
+    /// Any app in the list except this one. Background processes are never offered.
+    private func canForceQuit(_ app: AppUsage?) -> Bool {
+        guard let app else { return false }
+        return !app.isBackground && app.pid != getpid() && !app.processes.isEmpty
+    }
+
+    private func forceQuit(_ app: AppUsage) {
+        // Use the latest list of its processes, in case it changed while the question was open.
+        let processes = monitor.apps.first { $0.id == app.id }?.processes ?? []
+        Task {
+            let outcome = await Task.detached { ForceQuit.run(processes) }.value
+            if case .failed = outcome { problem = "Part of \(app.name) couldn't be stopped." }
+            await monitor.refresh()
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -169,19 +187,38 @@ struct ContentView: View {
             .padding(16)
             .fixedSize(horizontal: false, vertical: true)
             Divider()
-            List(metric.sort(monitor.apps), selection: $selection) { AppRow(app: $0, metric: metric) }
+            List(metric.sort(monitor.apps), selection: $selection) { app in
+                AppRow(app: app, metric: metric)
+                    .contextMenu {
+                        Button("Force Quit \(app.name)…") { forcing = app }.disabled(!canForceQuit(app))
+                    }
+            }
                 .overlay { if monitor.apps.isEmpty { ProgressView() } }
             Divider()
             HStack {
-                Text(metric.footnote).font(.caption).foregroundStyle(.secondary)
+                Text(metric.footnote).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer()
                 SettingsButton()
                 Button("Quit App…") { confirmingQuit = true }
                     .disabled(selected?.pid == nil)
+                Button("Force Quit…") { forcing = selected }
+                    .disabled(!canForceQuit(selected))
             }
             .padding(12)
         }
         .frame(minWidth: 400, minHeight: 560)
+        .confirmationDialog("Force quit \(forcing?.name ?? "this app")?",
+                            isPresented: Binding(get: { forcing != nil }, set: { if !$0 { forcing = nil } }),
+                            presenting: forcing) { app in
+            Button("Force Quit", role: .destructive) { forceQuit(app) }
+        } message: { _ in
+            Text("It stops immediately, along with its helper processes, and unsaved work is lost.")
+        }
+        .alert("Couldn't force quit", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(problem ?? "")
+        }
         .confirmationDialog("Quit \(selected?.name ?? "this app")?", isPresented: $confirmingQuit, presenting: selected) { app in
             Button("Quit \(app.name)") {
                 if let pid = app.pid { NSRunningApplication(processIdentifier: pid)?.terminate() }

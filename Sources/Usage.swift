@@ -67,6 +67,7 @@ struct AppUsage: Identifiable {
     let bundlePath: String?
     let pid: pid_t?              // set only when the app can be asked to quit
     var usage = Usage()
+    var processes: [pid_t] = []  // everything counted under this app
     var isBackground: Bool { id == "background" }
 }
 
@@ -158,8 +159,15 @@ actor AppScanner {
             }
             if let owner = Self.owner(of: pid, apps: apps, parents: parents) {
                 apps[owner]!.usage += usage
+                apps[owner]!.processes.append(pid)
             } else if Self.path(of: pid).contains("/.lmstudio/") {
-                if let lmStudio { apps[lmStudio]!.usage += usage } else { headless.usage += usage }
+                if let lmStudio {
+                    apps[lmStudio]!.usage += usage
+                    apps[lmStudio]!.processes.append(pid)
+                } else {
+                    headless.usage += usage
+                    headless.processes.append(pid)
+                }
             } else {
                 background.usage += usage
             }
