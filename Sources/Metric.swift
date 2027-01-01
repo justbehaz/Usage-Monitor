@@ -51,7 +51,7 @@ enum Metric: String, CaseIterable, Identifiable {
         switch self {
         case .memory: "macOS's own system processes aren't listed."
         case .cpu: "Share of this Mac's whole processor."
-        case .energy: "Watts cover the processor only, not graphics or the screen."
+        case .energy: "Battery time is macOS's estimate."
         case .network: "Traffic to and from other devices."
         }
     }

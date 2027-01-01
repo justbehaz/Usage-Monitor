@@ -6,6 +6,8 @@ import SwiftUI
     @Published private(set) var apps: [AppUsage] = []
     private let scanner = AppScanner()
     private var processor = ProcessorLoad()
+    private let sensors = Sensors()
+    @Published private(set) var power = PowerStatus()
 
     init() {
         Task { [weak self] in
@@ -24,6 +26,7 @@ import SwiftUI
         apps = await scanner.scan(running: NSWorkspace.shared.runningApplications)
         system = SystemMemory.read()
         load = processor.read()
+        power = sensors.read()
     }
 }
 
@@ -224,11 +227,22 @@ struct SummaryView: View {
                 bar(monitor.load, .accentColor)
             }
         case .energy:
-            figures("Processor power", String(format: "%.1f W", all.watts),
-                    "Biggest user", metric.sort(monitor.apps).first { $0.usage.watts > 0 && !$0.isBackground }?.name ?? "None")
+            let power = monitor.power
+            VStack(alignment: .leading, spacing: 10) {
+                figures(power.timeTitle, power.timeText, "Processor temperature", degrees(power.chipTemperature))
+                Text([power.charge.map { "\($0)% charged" },
+                      power.batteryTemperature.map { "Battery \(degrees($0))" },
+                      String(format: "Processor power %.1f W", all.watts)].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(power.heat).font(.caption).foregroundStyle(.secondary)
+            }
         case .network:
             figures("Downloading", formatRate(all.netIn), "Uploading", formatRate(all.netOut))
         }
+    }
+
+    private func degrees(_ celsius: Double?) -> String {
+        celsius.map { String(format: "%.0f °C", $0) } ?? "Not reported"
     }
 
     private func bar(_ fraction: Double, _ color: Color) -> some View {
