@@ -1,0 +1,21 @@
+import AppKit
+
+// "--print" writes one reading to the terminal instead of opening the app, for checking the numbers.
+if CommandLine.arguments.contains("--print") {
+    let scanner = AppScanner()
+    var load = ProcessorLoad()
+    _ = load.read()
+    _ = await scanner.scan(running: NSWorkspace.shared.runningApplications)
+    try? await Task.sleep(for: .seconds(17))
+    let apps = await scanner.scan(running: NSWorkspace.shared.runningApplications)
+    let system = SystemMemory.read()
+    print("used \(formatBytes(system.used)), available \(formatBytes(system.available)), swap \(formatBytes(system.swap)), cpu \(Int(load.read() * 100))%")
+    for metric in Metric.allCases {
+        print("\n\(metric.rawValue)")
+        for app in metric.sort(apps).prefix(6) {
+            print("  \(metric.value(app.usage))\t\(app.name)\t\(metric.detail(app.usage) ?? "")")
+        }
+    }
+} else {
+    RAMManagerApp.main()
+}

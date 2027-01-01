@@ -1,0 +1,34 @@
+# RAM Manager
+
+A small Mac app that shows how much memory you have left, and which apps are using your memory, processor, energy and network.
+
+## Download
+
+**[Download RAM-Manager.dmg](../../releases/latest/download/RAM-Manager.dmg)**, open it and drag RAM Manager into Applications. It needs macOS 14 or later.
+
+The app isn't notarised by Apple, so macOS blocks it the first time you open it. To allow it, try to open it once, then go to System Settings > Privacy & Security, scroll down and click **Open Anyway**.
+
+## What it shows
+
+- The percentage of RAM left, in the menu bar and the window: green, then orange below 25%, then red below 10%.
+- RAM, CPU, energy and network use for each app, with an app's helper processes counted under it.
+- AI models held in memory by apps such as LM Studio, which Activity Monitor leaves out of the app's own figure.
+- A button to quit an app.
+
+In Settings you can choose which of the four views to show, what the menu bar displays, and whether the app opens when you log in.
+
+## About the numbers
+
+- macOS's own system processes aren't included in the per-app lists, so the apps don't add up to the total.
+- Energy is processor power only. It doesn't include graphics or the screen.
+- Network is traffic to and from other devices.
+
+## Build it yourself
+
+With Xcode or its command line tools installed:
+
+```
+./build.sh
+```
+
+The app and the disk image appear in the `build` folder.

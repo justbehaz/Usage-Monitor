@@ -1,0 +1,278 @@
+import SwiftUI
+
+@MainActor final class Monitor: ObservableObject {
+    @Published private(set) var system = SystemMemory.read()
+    @Published private(set) var load = 0.0
+    @Published private(set) var apps: [AppUsage] = []
+    private let scanner = AppScanner()
+    private var processor = ProcessorLoad()
+
+    init() {
+        Task { [weak self] in
+            while let self {
+                await self.refresh()
+                // The first reading has nothing to compare with, so take the second one soon after.
+                try? await Task.sleep(for: .seconds(self.hasCompared ? 5 : 1))
+                self.hasCompared = true
+            }
+        }
+    }
+
+    private var hasCompared = false
+
+    private func refresh() async {
+        apps = await scanner.scan(running: NSWorkspace.shared.runningApplications)
+        system = SystemMemory.read()
+        load = processor.read()
+    }
+}
+
+struct RAMManagerApp: App {
+    @StateObject private var monitor = Monitor()
+
+    var body: some Scene {
+        Window("RAM Manager", id: "main") { ContentView(monitor: monitor) }
+            .defaultSize(width: 440, height: 600)
+        MenuBarExtra {
+            MenuBarPanel(monitor: monitor)
+        } label: {
+            MenuBarLabel(system: monitor.system)
+        }
+        .menuBarExtraStyle(.window)
+        Settings { SettingsView() }
+    }
+}
+
+enum MenuBarStyle: String, CaseIterable, Identifiable {
+    case percent = "Percentage left", amount = "Amount left", icon = "Icon only"
+    var id: String { rawValue }
+}
+
+extension SystemMemory {
+    /// Green with plenty left, orange when it's getting low, red when it's nearly gone.
+    var color: NSColor { percentLeft >= 25 ? .systemGreen : percentLeft >= 10 ? .systemOrange : .systemRed }
+}
+
+/// The menu bar strips colour from text, so the coloured figure is drawn as a picture.
+struct MenuBarLabel: View {
+    let system: SystemMemory
+    @AppStorage("menuBarStyle") private var style = MenuBarStyle.percent
+
+    private var text: String? {
+        switch style {
+        case .percent: "\(system.percentLeft)%"
+        case .amount: formatBytes(system.available)
+        case .icon: nil
+        }
+    }
+
+    var body: some View {
+        Image(nsImage: picture).accessibilityLabel("\(system.percentLeft)% of RAM left")
+    }
+
+    private var picture: NSImage {
+        let color = system.color
+        let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular).applying(.init(paletteColors: [color]))
+        let symbol = NSImage(systemSymbolName: "memorychip", accessibilityDescription: nil)?.withSymbolConfiguration(configuration) ?? NSImage()
+        let label = NSAttributedString(string: text ?? "", attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold), .foregroundColor: color])
+        let gap: CGFloat = text == nil ? 0 : 4
+        let size = NSSize(width: ceil(symbol.size.width + gap + label.size().width), height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            symbol.draw(in: NSRect(x: 0, y: (size.height - symbol.size.height) / 2, width: symbol.size.width, height: symbol.size.height))
+            label.draw(at: NSPoint(x: symbol.size.width + gap, y: (size.height - label.size().height) / 2))
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+}
+
+/// What drops down from the menu bar: the same summary and the biggest apps.
+struct MenuBarPanel: View {
+    @ObservedObject var monitor: Monitor
+    @AppStorage("metric") private var chosen = Metric.memory
+    @AppStorage("hiddenMetrics") private var hidden = ""
+    private var metric: Metric { Metric.visible(hidden: hidden, chosen: chosen) }
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MetricPicker(chosen: $chosen, metric: metric, hidden: hidden)
+            SummaryView(monitor: monitor, metric: metric)
+            Divider()
+            ForEach(metric.sort(monitor.apps).filter { !$0.isBackground }.prefix(6)) { AppRow(app: $0, metric: metric) }
+            Divider()
+            HStack {
+                Button("Show All Apps") {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                Spacer()
+                SettingsButton()
+                Button("Quit") { NSApp.terminate(nil) }
+            }
+        }
+        .padding(14)
+        .frame(width: 360)
+    }
+}
+
+struct ContentView: View {
+    @ObservedObject var monitor: Monitor
+    @AppStorage("metric") private var chosen = Metric.memory
+    @AppStorage("hiddenMetrics") private var hidden = ""
+    private var metric: Metric { Metric.visible(hidden: hidden, chosen: chosen) }
+    @State private var selection: String?
+    @State private var confirmingQuit = false
+
+    private var selected: AppUsage? { monitor.apps.first { $0.id == selection } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 14) {
+                MetricPicker(chosen: $chosen, metric: metric, hidden: hidden)
+                SummaryView(monitor: monitor, metric: metric)
+            }
+            .padding(16)
+            Divider()
+            List(metric.sort(monitor.apps), selection: $selection) { AppRow(app: $0, metric: metric) }
+                .overlay { if monitor.apps.isEmpty { ProgressView() } }
+            Divider()
+            HStack {
+                Text(metric.footnote).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                SettingsButton()
+                Button("Quit App…") { confirmingQuit = true }
+                    .disabled(selected?.pid == nil)
+            }
+            .padding(12)
+        }
+        .frame(minWidth: 400, minHeight: 400)
+        .confirmationDialog("Quit \(selected?.name ?? "this app")?", isPresented: $confirmingQuit, presenting: selected) { app in
+            Button("Quit \(app.name)") {
+                if let pid = app.pid { NSRunningApplication(processIdentifier: pid)?.terminate() }
+            }
+        } message: { _ in
+            Text("It closes normally, so it can still ask you to save your work.")
+        }
+    }
+}
+
+struct MetricPicker: View {
+    @Binding var chosen: Metric
+    let metric: Metric
+    let hidden: String
+
+    var body: some View {
+        let shown = Metric.shown(hidden: hidden)
+        if shown.count > 1 {
+            Picker("Show", selection: Binding(get: { metric }, set: { chosen = $0 })) {
+                ForEach(shown) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+}
+
+struct SettingsButton: View {
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button {
+            NSApp.activate(ignoringOtherApps: true)
+            openSettings()
+        } label: {
+            Image(systemName: "gearshape")
+        }
+        .help("Settings")
+        .accessibilityLabel("Settings")
+    }
+}
+
+struct SummaryView: View {
+    @ObservedObject var monitor: Monitor
+    let metric: Metric
+
+    private var all: Usage { monitor.apps.reduce(into: Usage()) { $0 += $1.usage } }
+
+    var body: some View {
+        let system = monitor.system
+        switch metric {
+        case .memory:
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(system.percentLeft)% left")
+                        .font(.largeTitle.bold()).monospacedDigit()
+                        .foregroundStyle(Color(nsColor: system.color))
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("\(formatBytes(system.available)) available").fontWeight(.medium)
+                        Text("\(formatBytes(system.used)) used").foregroundStyle(.secondary)
+                    }
+                    .monospacedDigit()
+                }
+                bar(Double(system.used) / Double(max(system.total, 1)), Color(nsColor: system.color))
+                Text("\(formatBytes(system.total)) of RAM in this Mac" +
+                     (system.swap > 0 ? ", plus \(formatBytes(system.swap)) moved to disk (swap)" : ""))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        case .cpu:
+            VStack(alignment: .leading, spacing: 10) {
+                figures("In use", String(format: "%.0f%%", monitor.load * 100), "Idle", String(format: "%.0f%%", (1 - monitor.load) * 100))
+                bar(monitor.load, .accentColor)
+            }
+        case .energy:
+            figures("Processor power", String(format: "%.1f W", all.watts),
+                    "Biggest user", metric.sort(monitor.apps).first { $0.usage.watts > 0 && !$0.isBackground }?.name ?? "None")
+        case .network:
+            figures("Downloading", formatRate(all.netIn), "Uploading", formatRate(all.netOut))
+        }
+    }
+
+    private func bar(_ fraction: Double, _ color: Color) -> some View {
+        ProgressView(value: min(max(fraction, 0), 1)).tint(color)
+    }
+
+    private func figures(_ left: String, _ leftValue: String, _ right: String, _ rightValue: String) -> some View {
+        HStack(alignment: .top) {
+            figure(left, leftValue, .leading)
+            Spacer()
+            figure(right, rightValue, .trailing)
+        }
+    }
+
+    private func figure(_ title: String, _ value: String, _ alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(value).font(.title.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+        }
+    }
+}
+
+struct AppRow: View {
+    let app: AppUsage
+    let metric: Metric
+
+    private var icon: NSImage {
+        if let path = app.bundlePath { return NSWorkspace.shared.icon(forFile: path) }
+        return NSImage(systemSymbolName: "gearshape.2", accessibilityDescription: nil) ?? NSImage()
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: icon).resizable().scaledToFit().frame(width: 26, height: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(app.name).lineLimit(1)
+                if let detail = metric.detail(app.usage) {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+            Text(metric.value(app.usage)).monospacedDigit()
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
