@@ -97,7 +97,9 @@ actor AppScanner {
     nonisolated(unsafe) private static var modelsByPID: [pid_t: Set<String>] = [:]
     nonisolated(unsafe) private static var modelsCheckedAt = Date.distantPast
 
-    func scan(running: [NSRunningApplication]) -> [AppUsage] {
+    /// `tools` are command line programs to add up on their own, wherever they run from.
+    func scan(running: [NSRunningApplication], tools: Set<String> = []) -> (apps: [AppUsage], tools: [String: Usage]) {
+        var toolUsage: [String: Usage] = [:]
         var apps: [pid_t: AppUsage] = [:]
         for app in running {
             guard let url = app.bundleURL, url.pathExtension == "app", !app.isTerminated else { continue }
@@ -157,6 +159,7 @@ actor AppScanner {
                     if let resident = Self.residentBytes(ofFile: path) { usage.model += resident } else { usage.unmeasuredModel = true }
                 }
             }
+            if !tools.isEmpty, let tool = Self.tool(of: pid, tools: tools, parents: parents) { toolUsage[tool, default: Usage()] += usage }
             if let owner = Self.owner(of: pid, apps: apps, parents: parents) {
                 apps[owner]!.usage += usage
                 apps[owner]!.processes.append(pid)
@@ -174,7 +177,19 @@ actor AppScanner {
         }
         previous = samples
         previousTime = now
-        return (Array(apps.values) + [headless, background]).filter { $0.usage.memory > 0 }
+        return ((Array(apps.values) + [headless, background]).filter { $0.usage.memory > 0 }, toolUsage)
+    }
+
+    /// The tool a process is, or was started by, so that a build an assistant runs counts as its work.
+    private static func tool(of pid: pid_t, tools: Set<String>, parents: [pid_t: pid_t]) -> String? {
+        var current = pid
+        for _ in 0..<32 {
+            let parts = path(of: current).split(separator: "/").map(String.init)
+            if let match = tools.first(where: { tool in parts.contains(tool) || parts.last?.hasPrefix(tool + "-") == true }) { return match }
+            guard let next = parents[current], next > 1, next != current else { return nil }
+            current = next
+        }
+        return nil
     }
 
     /// Some apps report a blank or invisible name, so fall back to the app's file name.

@@ -17,6 +17,16 @@ The app isn't notarised by Apple, so macOS blocks it the first time you open it.
 - In the Energy view, roughly how long the battery will last, how much energy is left, what the whole Mac is drawing, how warm the processor and battery are, screen brightness, keyboard light and network traffic.
 - Buttons to quit or force quit an app. Force quit stops the app and its helper processes at once. macOS asks for your administrator password only if part of it can't be stopped without one.
 
+### Hibernate
+
+Select one or more apps and press **Hibernate** to pause them without quitting. A paused app uses no processor, energy or network, and macOS can move its memory out as other apps need the room, so the memory figure may not drop straight away. Press **Wake**, or just switch to the app, to carry on. Paused apps are woken when you quit Usage Monitor.
+
+### Closing the lid
+
+Pick your AI apps and command line tools in Settings. With **Stay awake for AI**, closing the lid leaves the Mac running while they are working and lets it sleep about five minutes after they stop. With **Sleep**, closing the lid sleeps the Mac even if they are busy. macOS can't say when a question is finished, so work is judged from processor and internet use, and can be judged wrongly.
+
+This needs a one-time setup with an administrator password. It adds `/etc/sudoers.d/usagemonitor`, which allows only `pmset -a disablesleep 0` and `1` without a password. Remove it any time in Settings. The Mac sleeps anyway if it gets very hot or the battery reaches 10%. Don't put a running Mac in a bag.
+
 It lives in the menu bar, with no Dock icon. Closing the window leaves it running; to quit, click it in the menu bar and choose **Quit**.
 
 In Settings you can choose which of the four views to show, what the menu bar displays, and whether the app opens when you log in.

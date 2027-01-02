@@ -8,8 +8,17 @@ import SwiftUI
     private var processor = ProcessorLoad()
     private let sensors = Sensors()
     @Published private(set) var power = PowerStatus()
+    let hibernator = Hibernator()
+    let lid = LidKeeper()
 
     init() {
+        // Wake paused apps and give back the lid setting on the way out, including when asked to stop.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [hibernator, lid] _ in
+            MainActor.assumeIsolated {
+                hibernator.wakeAll()
+                lid.release()
+            }
+        }
         Task { [weak self] in
             while let self {
                 await self.refresh()
@@ -23,15 +32,26 @@ import SwiftUI
     private var hasCompared = false
 
     func refresh() async {
-        apps = await scanner.scan(running: NSWorkspace.shared.runningApplications)
+        let reading = await scanner.scan(running: NSWorkspace.shared.runningApplications, tools: lid.tools)
+        apps = reading.apps
         system = SystemMemory.read()
         load = processor.read()
         power = sensors.read()
+        lid.update(apps: apps, tools: reading.tools, power: power)
     }
 }
 
 /// Usage Monitor lives in the menu bar, so closing its window leaves it running.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var stopSignal: DispatchSourceSignal?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGTERM, SIG_IGN)
+        stopSignal = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        stopSignal?.setEventHandler { NSApp.terminate(nil) }
+        stopSignal?.resume()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
@@ -54,7 +74,7 @@ struct UsageMonitorApp: App {
             MenuBarLabel(system: monitor.system, power: monitor.power)
         }
         .menuBarExtraStyle(.window)
-        Settings { SettingsView() }
+        Settings { SettingsView(monitor: monitor, lid: monitor.lid) }
     }
 }
 
@@ -145,7 +165,10 @@ struct MenuBarPanel: View {
             MetricPicker(chosen: $chosen, metric: metric, hidden: hidden)
             SummaryView(monitor: monitor, metric: metric)
             Divider()
-            ForEach(metric.sort(monitor.apps).filter { !$0.isBackground }.prefix(metric == .energy ? 3 : 6)) { AppRow(app: $0, metric: metric) }
+            ForEach(metric.sort(monitor.apps).filter { !$0.isBackground }.prefix(metric == .energy ? 3 : 6)) { AppRow(app: $0, metric: metric, hibernator: monitor.hibernator) }
+            HibernatedList(apps: monitor.apps, hibernator: monitor.hibernator)
+            Divider()
+            LidRow(lid: monitor.lid)
             Divider()
             HStack {
                 Button("Show All Apps") {
@@ -167,12 +190,13 @@ struct ContentView: View {
     @AppStorage("metric") private var chosen = Metric.memory
     @AppStorage("hiddenMetrics") private var hidden = ""
     private var metric: Metric { Metric.visible(hidden: hidden, chosen: chosen) }
-    @State private var selection: String?
+    @State private var selection = Set<String>()
     @State private var confirmingQuit = false
     @State private var forcing: AppUsage?     // waiting for the user to confirm
     @State private var problem: String?
 
-    private var selected: AppUsage? { monitor.apps.first { $0.id == selection } }
+    private var chosenApps: [AppUsage] { monitor.apps.filter { selection.contains($0.id) } }
+    private var selected: AppUsage? { chosenApps.count == 1 ? chosenApps.first : nil }
 
     /// Any app in the list except this one. Background processes are never offered.
     private func canForceQuit(_ app: AppUsage?) -> Bool {
@@ -182,6 +206,7 @@ struct ContentView: View {
 
     private func forceQuit(_ app: AppUsage) {
         // Use the latest list of its processes, in case it changed while the question was open.
+        monitor.hibernator.wake(app.id)
         let processes = monitor.apps.first { $0.id == app.id }?.processes ?? []
         Task {
             let outcome = await Task.detached { ForceQuit.run(processes) }.value
@@ -200,17 +225,26 @@ struct ContentView: View {
             .fixedSize(horizontal: false, vertical: true)
             Divider()
             List(metric.sort(monitor.apps), selection: $selection) { app in
-                AppRow(app: app, metric: metric)
+                AppRow(app: app, metric: metric, hibernator: monitor.hibernator)
                     .contextMenu {
+                        if monitor.hibernator.isPaused(app.id) {
+                            Button("Wake \(app.name)") { monitor.hibernator.wake(app.id) }
+                        } else {
+                            Button("Hibernate \(app.name)") { monitor.hibernator.hibernate(app) }
+                                .disabled(!monitor.hibernator.canHibernate(app))
+                        }
                         Button("Force Quit \(app.name)…") { forcing = app }.disabled(!canForceQuit(app))
                     }
             }
                 .overlay { if monitor.apps.isEmpty { ProgressView() } }
             Divider()
+            LidRow(lid: monitor.lid).padding(.horizontal, 12).padding(.top, 10)
+            Text(metric.footnote).font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.top, 8)
             HStack {
-                Text(metric.footnote).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                Spacer()
                 SettingsButton()
+                Spacer()
+                HibernateButtons(apps: chosenApps, hibernator: monitor.hibernator)
                 Button("Quit App…") { confirmingQuit = true }
                     .disabled(selected?.pid == nil)
                 Button("Force Quit…") { forcing = selected }
@@ -218,7 +252,7 @@ struct ContentView: View {
             }
             .padding(12)
         }
-        .frame(minWidth: 400, minHeight: 560)
+        .frame(minWidth: 420, minHeight: 660)
         .confirmationDialog("Force quit \(forcing?.name ?? "this app")?",
                             isPresented: Binding(get: { forcing != nil }, set: { if !$0 { forcing = nil } }),
                             presenting: forcing) { app in
@@ -233,6 +267,7 @@ struct ContentView: View {
         }
         .confirmationDialog("Quit \(selected?.name ?? "this app")?", isPresented: $confirmingQuit, presenting: selected) { app in
             Button("Quit \(app.name)") {
+                monitor.hibernator.wake(app.id)
                 if let pid = app.pid { NSRunningApplication(processIdentifier: pid)?.terminate() }
             }
         } message: { _ in
@@ -377,6 +412,7 @@ struct SummaryView: View {
 struct AppRow: View {
     let app: AppUsage
     let metric: Metric
+    @ObservedObject var hibernator: Hibernator
 
     private var icon: NSImage {
         if let path = app.bundlePath { return NSWorkspace.shared.icon(forFile: path) }
@@ -388,7 +424,9 @@ struct AppRow: View {
             Image(nsImage: icon).resizable().scaledToFit().frame(width: 26, height: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text(app.name).lineLimit(1)
-                if let detail = metric.detail(app.usage) {
+                if hibernator.isPaused(app.id) {
+                    Label("Hibernated", systemImage: "moon.zzz.fill").font(.caption).foregroundStyle(.indigo)
+                } else if let detail = metric.detail(app.usage) {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -397,5 +435,59 @@ struct AppRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Hibernates the selected apps, or wakes them if they are all hibernated.
+struct HibernateButtons: View {
+    let apps: [AppUsage]
+    @ObservedObject var hibernator: Hibernator
+
+    var body: some View {
+        if !apps.isEmpty && apps.allSatisfy({ hibernator.isPaused($0.id) }) {
+            Button("Wake") { apps.forEach { hibernator.wake($0.id) } }
+        } else {
+            Button("Hibernate") { apps.forEach { hibernator.hibernate($0) } }
+                .disabled(!apps.contains(where: hibernator.canHibernate))
+                .help("Pauses the selected apps without quitting them")
+        }
+    }
+}
+
+/// Wake buttons in the menu bar panel.
+struct HibernatedList: View {
+    let apps: [AppUsage]
+    @ObservedObject var hibernator: Hibernator
+
+    var body: some View {
+        ForEach(apps.filter { hibernator.isPaused($0.id) }) { app in
+            HStack {
+                Label("\(app.name) is hibernated", systemImage: "moon.zzz.fill").font(.callout).lineLimit(1)
+                Spacer()
+                Button("Wake") { hibernator.wake(app.id) }
+            }
+        }
+    }
+}
+
+/// The choice of what closing the lid does.
+struct LidRow: View {
+    @ObservedObject var lid: LidKeeper
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Lid closed", systemImage: "laptopcomputer").fixedSize()
+                Spacer()
+                Picker("When the lid closes", selection: $lid.choice) {
+                    ForEach(LidChoice.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            Text(lid.status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if lid.choice == .waitForAI && !lid.isSetUp {
+                Button("Set Up (asks for your password once)…") { lid.setUp() }
+            }
+        }
     }
 }

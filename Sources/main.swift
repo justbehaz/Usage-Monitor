@@ -7,7 +7,7 @@ if CommandLine.arguments.contains("--print") {
     _ = load.read()
     _ = await scanner.scan(running: NSWorkspace.shared.runningApplications)
     try? await Task.sleep(for: .seconds(17))
-    let apps = await scanner.scan(running: NSWorkspace.shared.runningApplications)
+    let apps = await scanner.scan(running: NSWorkspace.shared.runningApplications).apps
     let system = SystemMemory.read()
     print("used \(formatBytes(system.used)), available \(formatBytes(system.available)), swap \(formatBytes(system.swap)), cpu \(Int(load.read() * 100))%")
     let power = Sensors().read()
