@@ -17,6 +17,8 @@ The app isn't notarised by Apple, so macOS blocks it the first time you open it.
 - In the Energy view, roughly how long the battery will last, how much energy is left, what the whole Mac is drawing, how warm the processor and battery are, screen brightness, keyboard light and network traffic.
 - Buttons to quit or force quit an app. Force quit stops the app and its helper processes at once. macOS asks for your administrator password only if part of it can't be stopped without one.
 
+It lives in the menu bar, with no Dock icon. Closing the window leaves it running; to quit, click it in the menu bar and choose **Quit**.
+
 In Settings you can choose which of the four views to show, what the menu bar displays, and whether the app opens when you log in.
 
 ## About the numbers

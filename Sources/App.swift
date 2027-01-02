@@ -30,12 +30,24 @@ import SwiftUI
     }
 }
 
+/// Usage Monitor lives in the menu bar, so closing its window leaves it running.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
 struct UsageMonitorApp: App {
     @StateObject private var monitor = Monitor()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         Window("Usage Monitor", id: "main") { ContentView(monitor: monitor) }
             .defaultSize(width: 440, height: 720)
+            // ⌘Q only closes the window. Quitting is done from the menu bar.
+            .commands {
+                CommandGroup(replacing: .appTermination) {
+                    Button("Close Window") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("q")
+                }
+            }
         MenuBarExtra {
             MenuBarPanel(monitor: monitor)
         } label: {
